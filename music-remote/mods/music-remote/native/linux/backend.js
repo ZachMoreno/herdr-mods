@@ -14,6 +14,8 @@ const METHOD = { play: "Play", pause: "Pause", toggle: "PlayPause", next: "Next"
 
 // Identity never changes for a bus name, so each is asked for once.
 const names = new Map();
+// Whether a bus name's player has a Volume it honours, asked once each.
+const ownVolume = new Map();
 // artUrl -> image() path; a player writes a new file (or URL) for new artwork.
 const arts = new Map();
 // bus -> its last image() path, kept while its next picture is on the way
@@ -99,6 +101,31 @@ async function read(bus) {
   };
 }
 
+// System output volume: PipeWire's wpctl, else PulseAudio's pactl (which
+// pipewire-pulse also answers). A muted sink reads as 0.
+const SYSTEM = {
+  async get() {
+    const w = await exec("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"]).catch(() => null);
+    const m = w?.code === 0 && w.stdout.match(/Volume:\s*([\d.]+)(.*)/);
+    if (m) return /MUTED/.test(m[2]) ? 0 : Number(m[1]);
+    const v = await exec("pactl", ["get-sink-volume", "@DEFAULT_SINK@"]).catch(() => null);
+    const pct = v?.code === 0 && v.stdout.match(/(\d+)%/);
+    if (!pct) return null;
+    const mute = await exec("pactl", ["get-sink-mute", "@DEFAULT_SINK@"]).catch(() => null);
+    return /yes/.test(mute?.stdout ?? "") ? 0 : Number(pct[1]) / 100;
+  },
+  // A level above zero also unmutes, so the slider never moves a muted sink.
+  async set(level) {
+    const w = await exec("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", level.toFixed(2)]).catch(() => null);
+    if (w?.code === 0) {
+      await exec("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", level > 0 ? "0" : "1"]);
+      return;
+    }
+    await exec("pactl", ["set-sink-volume", "@DEFAULT_SINK@", `${Math.round(level * 100)}%`]);
+    await exec("pactl", ["set-sink-mute", "@DEFAULT_SINK@", level > 0 ? "0" : "1"]);
+  },
+};
+
 export default {
   // MPRIS players report a play or pause within a few hundred ms.
   settleMs: 400,
@@ -108,6 +135,7 @@ export default {
     const buses = all.filter((n) => n.startsWith(PREFIX)).sort();
     const sessions = (await Promise.all(buses.map(read))).filter(Boolean);
     for (const bus of lastArt.keys()) if (!buses.includes(bus)) lastArt.delete(bus);
+    for (const bus of ownVolume.keys()) if (!buses.includes(bus)) ownVolume.delete(bus);
     for (const s of sessions) if (s.art) lastArt.set(s.bundle, s.art);
     await prune([...lastArt.values()]);
     return { elected: null, sessions };
@@ -120,6 +148,30 @@ export default {
       if (!bundle) return;
     }
     await exec("busctl", ["--user", "call", bundle, PATH, PLAYER, METHOD[command]]);
+  },
+
+  // The player's own MPRIS Volume when it has one (mpv, Spotify), else the
+  // system output. Chrome answers a Get of Volume with 1 and takes a Set
+  // without error, but ignores it; its introspection lists no properties. So
+  // only a Volume that introspection lists as writable counts.
+  async getVolume(track) {
+    const bus = track?.bundle;
+    if (bus && !ownVolume.has(bus)) {
+      const r = await exec("busctl", ["--user", "introspect", bus, PATH, PLAYER]).catch(() => null);
+      ownVolume.set(bus, r?.code === 0 && /^\.Volume\s+property\s+d\b.*\bwritable\b/m.test(r.stdout));
+    }
+    const own = ownVolume.get(bus) && (await prop(bus, PLAYER, "Volume"));
+    if (typeof own === "number") return { level: Math.min(1, Math.max(0, own)), scope: "player" };
+    const level = await SYSTEM.get();
+    return level == null ? null : { level: Math.min(1, level), scope: "system" };
+  },
+
+  async setVolume(track, level, scope) {
+    if (scope === "player" && track?.bundle) {
+      await exec("busctl", ["--user", "set-property", track.bundle, PATH, PLAYER, "Volume", "d", String(level)]);
+    } else {
+      await SYSTEM.set(level);
+    }
   },
 
   async activate(track) {
