@@ -12,7 +12,7 @@ A music remote at the bottom of the sidebar for whatever your computer is playin
 - A centered row of round buttons: previous (14px icon), play or pause (16px icon) and next (14px icon), 14px apart. Icons are `muted`, and on hover they turn `foreground` on a `hover` circle.
 - With more than one session, a list button sits at the right end of that row. It is a 13px list icon and the session count in 11px `dim`.
 - In a sidebar narrower than 160px, the block shows a 36px cover above the play/pause button.
-- With nothing playing, the block shows a music note and "Nothing playing" in 12px `dim`. On a platform with no backend it says "Music Remote has no backend for <platform> yet".
+- With nothing playing, the block folds to 0px, so the sidebar gives its room to the blocks above, and it grows back to its last height when something plays. On a platform with no backend it says "Music Remote has no backend for <platform> yet".
 - The list is a popup 260px wide, titled "Music Remote". Each 40px row shows a 28px cover, the title, the app name and a small play or pause icon. The icon is `accent` while that session plays. The row the block shows has the `selected` background.
 
 ## How it behaves

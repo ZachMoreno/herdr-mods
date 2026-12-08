@@ -18,6 +18,7 @@
 // The block shows current(): the session last cycled to or last started playing
 // (shared PIN, so every copy agrees), else the elected one, else one that is playing.
 
+import { run } from "herdr";
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, window, layout, shared, setShared, props, nextCommand, openOverlay, closeOverlay } from "herdr";
@@ -32,6 +33,8 @@ const POLL_MS = 1500;
 const COMMANDS = new Set(["play", "pause", "toggle", "next", "previous"]);
 const PIN = "music-remote.pinned";
 const LIST = "music-remote.list"; // the open list overlay's id, so a second press closes it
+const HEIGHT = "music-remote.height"; // the block's height before it folded away
+const DEFAULT_PX = 132; // install.sh's height for the block
 const MARQUEE_PX_PER_S = 30;
 const MARQUEE_PAUSE_MS = 1500;
 const ROW_PX = 40;
@@ -307,6 +310,23 @@ export default class MusicRemote extends View {
       .when(!this.sessions.length, (el) => el.child(div().px(6).text_size(12).text_color(t.dim).child(note)));
   }
 
+  // With nothing playing the block folds to 0px, and gives its height back
+  // when something plays. It stays in the layout, because a block hidden with
+  // layout.hide never starts after a restart, so it could not come back.
+  // Only the sidebar copy does this; the list popup is another copy of the mod.
+  fold(folded) {
+    if (this.listing) return;
+    const node = trail(layout(), (n) => n.content?.mod === "music-remote")?.at(-1);
+    const px = node?.size?.px;
+    if (!node?.id || px == null) return;
+    const want = folded ? 0 : px > 0 ? px : shared(HEIGHT) || DEFAULT_PX;
+    if (px === want) return;
+    if (this.asked?.px === want && Date.now() - this.asked.at < 1000) return;
+    this.asked = { px: want, at: Date.now() };
+    if (folded) setShared(HEIGHT, px);
+    run("layout.resize", { id: node.id, px: want });
+  }
+
   message(text) {
     const t = theme();
     return h_flex().size_full().bg(t.chrome).border_t(1).border_color(t.border).px(12).gap(8).items_center()
@@ -323,7 +343,10 @@ export default class MusicRemote extends View {
     if (platform && !backendFor(platform)) return this.message(`Music Remote has no backend for ${platform} yet`);
     if (this.error) return this.message(`Music Remote: ${this.error}`);
     const track = this.current();
-    if (!track) return this.message(this.loading ? "" : "Nothing playing");
+    // The first read decides; until it lands, draw nothing at whatever height.
+    if (!track && this.loading) return div().size_full();
+    this.fold(!track);
+    if (!track) return div().size_full();
 
     const playing = Boolean(track.rate);
     const toggle = this.button("toggle", playing ? "pause" : "play", 16, "toggle");
