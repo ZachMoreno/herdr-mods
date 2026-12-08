@@ -1,6 +1,6 @@
 # Music Remote
 
-A herdr-app sidebar block that controls what the system is playing, such as Apple Music, Spotify, or YouTube in a browser, on macOS and Windows. It shows artwork, title, artist, album and progress, with previous, play/pause and next buttons. A title or subtitle too long for the block scrolls. When several apps have a session, a list button or `cmd-alt-l` toggles a list of all of them. Clicking a row shows that session. On macOS only Music, Spotify and Podcasts rows do; other rows are read-only. The block shows the session that started playing last, and `cmd-alt-s` cycles through them.
+A herdr-app sidebar block that controls what the system is playing, such as Apple Music, Spotify, or YouTube in a browser, on macOS, Windows and Linux. It shows artwork, title, artist, album and progress, with previous, play/pause and next buttons. A title or subtitle too long for the block scrolls. When several apps have a session, a list button or `cmd-alt-l` toggles a list of all of them. Clicking a row shows that session. On macOS only Music, Spotify and Podcasts rows do; other rows are read-only. The block shows the session that started playing last, and `cmd-alt-s` cycles through them.
 
 ## Install
 
@@ -11,6 +11,8 @@ A herdr-app sidebar block that controls what the system is playing, such as Appl
 On macOS this runs `mods/music-remote/native/macos/build.sh`, which builds `mods/music-remote/native/macos/bin/libnowplaying.dylib` with clang (arm64 + x86_64, needs the Xcode Command Line Tools). It then copies `mods/music-remote/` into herdr-app's mods folder, runs `herdr-app check`, and adds the mod's hotkeys to `keys.json`. herdr-app reloads the mod and the keys by itself.
 
 On Windows, run it from Git Bash with `herdr-app` and Python (`python3` or `python`) on PATH. There is nothing to build: `mods/music-remote/native/windows/build.sh` only checks that Windows PowerShell 5.1 reaches GSMTC. Without rsync the copy is made with tar. There is no `install.ps1`, because Git Bash comes with Git for Windows.
+
+On Linux there is nothing to build either: `mods/music-remote/native/linux/build.sh` only checks that `busctl` (systemd) reaches the session D-Bus. `install.sh` needs `herdr-app`, `python3` and `rsync` (or `tar`).
 
 The mod uses the `main-music-remote` layout. It is a clone of `main` with a 132px `music-remote` block between `agents` and `sidebar-footer`. When `layouts/main-music-remote.json` is missing, `install.sh` makes it from herdr's `main.json` and, if the window is open, shows it. It never changes an existing one, since that copy may hold your own edits.
 
@@ -28,7 +30,7 @@ The mod uses the `main-music-remote` layout. It is a clone of `main` with a 132p
 
 The keys live in the `global` section of `$HERDR_APP_HOME/keys.json`, default `~/.config/herdr-app/keys.json`. `install.sh` adds only keys you have not bound. It skips a key bound to something else and an action that already has a key, and says so. It writes nothing when there is nothing to add, because any edit makes `keys.json` yours and herdr-app then stops adding its new default shortcuts on upgrade.
 
-`cmd` is the platform key: Command on macOS, the Windows key on Windows, so `cmd-alt-p` is Win+Alt+P there.
+`cmd` is the platform key: Command on macOS, the Windows key on Windows, so `cmd-alt-p` is Win+Alt+P there. On Linux it is Super. A tiling window manager may take Super+Alt keys before Herdr sees them: Omarchy's Hyprland binds Super+Alt+S, Super+Alt+L and Super+Alt+comma. There, bind the five commands to `ctrl-alt-p`, `ctrl-alt-.`, `ctrl-alt-,`, `ctrl-alt-s` and `ctrl-alt-l` in `keys.json` before running `install.sh`, which then skips the defaults because each action already has a key.
 
 The keys work while the herdr-app window has focus. For keys that work from any app, bind a shell command in Raycast or skhd, or any launcher on Windows:
 
@@ -61,8 +63,7 @@ Track = { title, artist, album, app, bundle, duration, elapsed, rate, timestamp,
 - The list popup is the same mod opened with `props: { view: "sessions" }`. It polls the backend itself. Only the sidebar copy reads `nextCommand()`, so a key never acts twice.
 - The marquee measures the clip box and the unwrapped text with `on_size_change`, since gpui-kit has no text measuring. Text wider than its box rests 1.5 s at its start, glides to its end at a constant 30 px/s through a native `.transition("left")`, rests again and glides back. A timer only turns it around, once per leg. The first build used `.loop("left")` with ease-in-out: its peak speed was about three times the average and its ends crawled a pixel at a time, which read as stutter.
 - `cmd-alt-l` opens the list as the same popup the list button opens, placed where the list button sits. That spot is computed from the layout's block sizes and the viewport.
-- macOS uses MediaRemote, in `native/macos/`. Windows uses GSMTC, in `native/windows/`.
-- Linux (MPRIS) comes later, once there are users on it.
+- macOS uses MediaRemote, in `native/macos/`. Windows uses GSMTC, in `native/windows/`. Linux uses MPRIS, in `native/linux/`.
 - We build our own helper instead of requiring `brew install media-control`, so the mod has no package dependency.
 - The Spotify Web API was rejected. Since February 2026 its dev-mode rules cap an app at 5 users, and both the owner and the controlling user need Premium.
 
@@ -89,6 +90,18 @@ Track = { title, artist, album, app, bundle, duration, elapsed, rate, timestamp,
 - A read takes about 400 ms, mostly PowerShell starting, against the 1500 ms poll. herdr-app starts it without a console window.
 - `settleMs` is 800. GSMTC reports a play or pause from Chrome about 35 ms after the command, and from Spotify 700 to 860 ms after.
 - Verified on Windows 11 (26200) with Chrome and Spotify: reading, toggle both ways, next, previous, cycle and the list popup, all through `herdr-app do`.
+
+## How the Linux backend works
+
+- `native/linux/backend.js` talks MPRIS on the session D-Bus through `busctl --user --json=short`, which ships with systemd. There is no helper and no package dependency (`playerctl` is not needed).
+- `bundle` is the player's bus name, such as `org.mpris.MediaPlayer2.spotify` or `org.mpris.MediaPlayer2.chromium.instance3359077`. `get` lists names with `ListNames`, keeps the `org.mpris.MediaPlayer2.*` ones, sorted, and reads `PlaybackStatus`, `Metadata`, `Position`, `Rate` and `CanControl` from each. A player without a title is left out. `app` is the player's `Identity`, asked once per bus name.
+- MPRIS has no elected player, so `elected` is always null and the block falls back to the session that started playing last, else one that is playing.
+- `rate` comes from `PlaybackStatus`: `Rate` while `Playing` (1 when the player reports 0, as Chrome does), else 0. `elapsed` is `Position`, `duration` is `mpris:length`, both from microseconds. Whitespace in titles (newlines in a tweet's text) is folded to single spaces.
+- Artwork: a `file://` `mpris:artUrl` (Chrome and Firefox write one under `/tmp`) is copied to `data/music-remote/<player>-<content hash>.png|jpg`, the type taken from `file --mime-type`. An `http(s)` URL, such as Spotify's, is left out, because the mod makes no network requests; the block shows the music note instead. Pruning keeps each live player's last picture, as on macOS.
+- `send` calls `Play`, `Pause`, `PlayPause`, `Next` or `Previous` on `org.mpris.MediaPlayer2.Player`; without a bundle it goes to the playing player, else the first. MPRIS takes a command for any player, so every session is `pickable`, and `controllable` follows `CanControl`.
+- `activate` calls `Raise` on `org.mpris.MediaPlayer2`. Chrome does not implement it.
+- `settleMs` is 400.
+- Verified on Omarchy (Arch Linux, Hyprland) with Chrome: reading (artwork, title, artist, progress), and `herdr-app do music-remote.toggle` pausing and resuming. `install.sh` ran on a home that already had the layout and Ctrl+Alt keys. Not yet tried there: next and previous, several players at once (the list and `cycle`), Spotify, and the narrow sidebar.
 
 ## Gotchas
 

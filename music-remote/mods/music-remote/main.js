@@ -23,8 +23,9 @@ import { h_flex, v_flex } from "gpui-base";
 import { theme, window, layout, shared, setShared, props, nextCommand, openOverlay, closeOverlay } from "herdr";
 import macos from "./native/macos/backend.js";
 import windows from "./native/windows/backend.js";
+import linux from "./native/linux/backend.js";
 
-const BACKENDS = { macos, windows };
+const BACKENDS = { macos, windows, linux };
 // window() is live and has no platform yet while a cold-started window loads its mods.
 const backendFor = (platform) => BACKENDS[platform] ?? null;
 const MOD = "mods/music-remote";

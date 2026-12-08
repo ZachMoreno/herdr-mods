@@ -2,7 +2,9 @@
 
 ## music-remote
 
-- [ ] Linux backend via MPRIS, once there are Linux users
+- [x] Linux backend via MPRIS
+- [ ] Linux: try next/previous, several players at once (list, `cycle`), Spotify, and the narrow sidebar
+- [ ] Linux: teach `verify-music-remote` (`mr-verify`) the Linux backend
 - [ ] Windows: try the hotkeys with real presses. `cmd` is the Windows key there, and Windows reserves some Win+Alt combinations.
 - [ ] Windows: click the artwork for Chrome. `explorer shell:AppsFolder\Chrome` may open a new window instead of bringing the playing one forward. Spotify's came forward.
 - [ ] Windows: find out whether a crafted AUMID makes `explorer.exe shell:AppsFolder\<aumid>` in `activate` open something other than the app. Any app can set its own AUMID. If it can, call explorer only for AUMIDs shaped like `Package!App` or a plain name, and add the check to `scripts/security-check`.

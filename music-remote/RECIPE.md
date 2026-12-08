@@ -1,6 +1,6 @@
 # Music Remote
 
-A music remote at the bottom of the sidebar for whatever your computer is playing: Apple Music, Spotify, Podcasts, or YouTube in a browser, on macOS and Windows. It shows the artwork, title, artist and album, a progress bar, and previous, play/pause and next buttons. When several apps are playing or paused, a list button picks which one the block controls. Linux is not supported yet.
+A music remote at the bottom of the sidebar for whatever your computer is playing: Apple Music, Spotify, Podcasts, or YouTube in a browser, on macOS, Windows and Linux. It shows the artwork, title, artist and album, a progress bar, and previous, play/pause and next buttons. When several apps are playing or paused, a list button picks which one the block controls.
 
 ![Music Remote](preview.png)
 
@@ -45,6 +45,7 @@ A music remote at the bottom of the sidebar for whatever your computer is playin
 - `main.js` picks a backend by `window().platform`. Each backend lives in `native/<platform>/backend.js` and exports `get()`, `send(command, bundle)`, `activate(track)` and `settleMs`. `get()` returns `{ elected, sessions }`, and each session has `title`, `artist`, `album`, `app`, `bundle`, `duration`, `elapsed`, `rate`, `timestamp`, `art`, `controllable` and `pickable`.
 - macOS uses MediaRemote. `native/macos/nowplaying.m` builds to `bin/libnowplaying.dylib` with `native/macos/build.sh` (clang, arm64 and x86_64). Since macOS 15.4, MediaRemote returns empty data to a binary that lacks Apple's entitlements, so `nowplaying.pl` loads the dylib into the entitled `/usr/bin/perl`. Music and Spotify get their commands through `osascript` instead.
 - Windows uses GSMTC through `native/windows/nowplaying.ps1` in Windows PowerShell 5.1, which ships with Windows. Nothing is built.
+- Linux uses MPRIS on the session D-Bus through `busctl` (systemd), in `native/linux/backend.js`. Nothing is built. `bundle` is the player's bus name; `elected` is always null. `file://` artwork is copied into `data/music-remote/`; `http(s)` artwork is left out.
 - Artwork is written under `data/music-remote/` as `<app>-<content hash>.jpg|png`, and files no session uses are pruned.
 - Icons are `icons/*.svg`: play, pause, skip-back, skip-forward, list and music.
 
@@ -52,13 +53,13 @@ A music remote at the bottom of the sidebar for whatever your computer is playin
 
 - To add this mod, clone the repo and run `./install.sh` from this folder (Git Bash on Windows) instead of copying by hand. It does the add steps for you, plus the two this mod needs on top: it builds the macOS helper, and it makes the `main-music-remote` layout and switches to it. It replaces an earlier copy of `mods/music-remote`. If that folder holds a different mod, rename this one first. It adds only keys the person has not bound, says which ones it skipped, and leaves an existing `main-music-remote` layout alone.
 - On macOS, the helper must be built before the first load, with `mods/music-remote/native/macos/build.sh`. It needs the Xcode Command Line Tools. `bin/` is not in the repo.
-- The mod runs programs. On macOS it runs `/usr/bin/perl`, `osascript` and `open`. On Windows it runs `powershell.exe` and `explorer.exe`. It makes no network requests.
+- The mod runs programs. On macOS it runs `/usr/bin/perl`, `osascript` and `open`. On Windows it runs `powershell.exe` and `explorer.exe`. On Linux it runs `busctl`, `sh`, `sha1sum`, `file`, `cp` and `rm`. It makes no network requests.
 - Copy the mod folder, never symlink it. herdr-app does not render `svg()` icons from a symlinked mod.
 - The mod adds no block by itself. Add the block above to the person's layout. `install.sh` clones `main` into `layouts/main-music-remote.json` with the block in place, and leaves an existing file alone.
 - The first AppleScript command to Music or Spotify makes macOS ask whether Herdr may control that app. Until the person answers, the press does nothing.
 - On macOS, only the app the OS sends media keys to takes a targeted command through MediaRemote. A paused browser tab stays listed with its buttons dimmed.
 - On Windows, `cmd` is the Windows key, and Windows reserves some Win+Alt keys.
-- Linux has no backend yet. The block says so.
+- On Linux, `cmd` is Super, and a tiling window manager may take Super+Alt keys first: Omarchy's Hyprland binds Super+Alt+S, Super+Alt+L and Super+Alt+comma. Bind `ctrl-alt-*` there.
 
 ## Done when
 

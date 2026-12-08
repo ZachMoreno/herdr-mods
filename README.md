@@ -8,9 +8,9 @@ A music remote at the bottom of the Herdr sidebar. It shows what your computer i
 
 ![Music Remote](music-remote/preview.png)
 
-Version 0.9.0. Runs on macOS 15.4 or later and on Windows 11.
+Version 0.9.0. Runs on macOS 15.4 or later, on Windows 11, and on Linux with systemd (MPRIS over D-Bus).
 
-**Linux is not supported yet.** On Linux the block shows only a note that it has no backend, with no controls.
+On Linux it reads any MPRIS player (Spotify, Chrome, Firefox, mpv and the like) through `busctl`, so nothing needs installing. Tested on Omarchy (Arch, Hyprland). Omarchy's Hyprland binds Super+Alt+S, Super+Alt+L and Super+Alt+comma itself, so three of the default `cmd-alt-*` keys never reach Herdr there; bind `ctrl-alt-*` instead (see `music-remote/README.md`).
 
 ### Install
 
