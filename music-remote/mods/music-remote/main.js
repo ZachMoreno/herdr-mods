@@ -7,6 +7,8 @@
 //   backend.send(command, bundle)    command is one of COMMANDS
 //   backend.activate(track)          brings the track's app to the front
 //   backend.settleMs                 how long the OS takes to report a command
+//   backend.getVolume(track)         -> { level: 0..1, scope: "player" | "system" } | null
+//   backend.setVolume(track, level, scope)
 //   Track = { title, artist, album, app, bundle, duration, elapsed, rate,
 //             timestamp, art, id, controllable, pickable }
 // bundle is the backend's stable key for an app (on macOS its bundle id).
@@ -14,12 +16,14 @@
 // timestamp is when elapsed was read, in Unix seconds. art is an image() path
 // relative to appHome(), or empty. controllable is false for an app the OS lists
 // but won't take commands for: its controls are dimmed. pickable marks the rows
-// that switch the block on click.
+// that switch the block on click. getVolume reads the track's player's own
+// volume where the OS gives one, else the system output; a muted one reads 0.
+// setVolume sets the same one, and a level above 0 unmutes it.
 // The block shows current(): the session last cycled to or last started playing
 // (shared PIN, so every copy agrees), else the elected one, else one that is playing.
 
 import { View, div, image, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { theme, window, layout, shared, setShared, props, nextCommand, openOverlay, closeOverlay } from "herdr";
 import macos from "./native/macos/backend.js";
 import windows from "./native/windows/backend.js";
@@ -30,6 +34,10 @@ const backendFor = (platform) => BACKENDS[platform] ?? null;
 const MOD = "mods/music-remote";
 const POLL_MS = 1500;
 const COMMANDS = new Set(["play", "pause", "toggle", "next", "previous"]);
+const VOLUME_POLL_MS = 3000;
+const VOLUME_STEP = 0.05; // per hotkey press or wheel notch
+const WHEEL_NOTCH_PX = 20; // pixel-precise wheels and trackpads add up to a notch
+const VOLUME_PEEK_MS = 1500; // how long a key's volume change shows the slider
 const PIN = "music-remote.pinned";
 const LIST = "music-remote.list"; // the open list overlay's id, so a second press closes it
 const MARQUEE_PX_PER_S = 30;
@@ -77,6 +85,19 @@ export default class MusicRemote extends View {
     this.refresh(cx);
     cx.timer.every(POLL_MS, (cx) => this.refresh(cx));
     if (this.listing) return;
+    this.volume = null; // { level, scope, bundle }: what the slider shows
+    this.unmuted = 0.5; // the level a mute click goes back to
+    this.wheel = 0;
+    this.volumeSettled = 0; // volume reads that start before this time are dropped
+    this.volumeSlider = SliderState.new({ min: 0, max: 100, step: 1, value: 0 });
+    // set_value() also fires "change": only a value the script didn't set is a drag.
+    this.volumeSlider.on("change", (value) => { if (Number(value) !== this.sliderSet) this.dragging = true; });
+    this.volumeSlider.on("release", (value, cx) => {
+      this.dragging = false;
+      this.sliderSet = Number(value);
+      this.setVolume(Number(value) / 100, cx);
+    });
+    cx.timer.every(VOLUME_POLL_MS, (cx) => this.readVolume(cx));
     // Moves the progress bar between polls; nothing to redraw while paused.
     cx.timer.every(1000, (cx) => { if (this.current()?.rate) cx.notify(); });
     // keys.json and `herdr-app do music-remote.<command>` reach every copy of
@@ -119,6 +140,7 @@ export default class MusicRemote extends View {
         const pinned = shared(PIN);
         if (started && !this.listing && started.bundle !== pinned) setShared(PIN, started.bundle);
         else if (pinned && !sessions.some((s) => s.bundle === pinned)) setShared(PIN, null);
+        if (!this.listing && this.current()?.bundle !== this.volume?.bundle) this.readVolume(cx);
       } catch (e) {
         this.error = String(e?.message ?? e);
       } finally {
@@ -131,6 +153,9 @@ export default class MusicRemote extends View {
 
   hotkey(name, cx) {
     if (COMMANDS.has(name)) this.command(name, cx);
+    else if (name === "volume-up") this.stepVolume(1, cx);
+    else if (name === "volume-down") this.stepVolume(-1, cx);
+    else if (name === "mute") this.toggleMute(cx);
     else if (name === "cycle") this.cycle();
     else if (name === "sessions") this.toggleSessions(this.listAnchor());
   }
@@ -198,6 +223,126 @@ export default class MusicRemote extends View {
         cx.timer.after(backend.settleMs, (cx) => this.refresh(cx));
       }
     });
+  }
+
+  readVolume(cx) {
+    const backend = backendFor(window()?.platform);
+    if (!backend?.getVolume || this.volumeBusy || this.volumeSending || this.dragging) return;
+    const track = this.current();
+    this.volumeBusy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const asked = Date.now();
+        const read = await backend.getVolume(track);
+        if (asked < this.volumeSettled || this.volumeSending || this.dragging) return;
+        this.volume = read ? { ...read, bundle: track?.bundle } : null;
+        if (read) {
+          this.showLevel(read.level);
+          if (read.level > 0) this.unmuted = read.level;
+        }
+      } catch {
+        this.volume = null; // no volume on this setup: the control hides
+      } finally {
+        this.volumeBusy = false;
+        cx.notify();
+      }
+    });
+  }
+
+  showLevel(level) {
+    this.sliderSet = Math.round(level * 100);
+    this.volumeSlider.set_value(this.sliderSet);
+  }
+
+  // Sends one level at a time; a level asked for meanwhile replaces any
+  // waiting one, so a drag or a fast wheel sends only where it ends up.
+  setVolume(level, cx) {
+    const backend = backendFor(window()?.platform);
+    if (!backend?.setVolume || !this.volume) return;
+    level = Math.round(Math.min(1, Math.max(0, level)) * 100) / 100;
+    this.volume = { ...this.volume, level };
+    this.showLevel(level);
+    if (level > 0) this.unmuted = level;
+    cx.notify();
+    this.volumeNext = level;
+    if (this.volumeSending) return;
+    this.volumeSending = true;
+    const track = this.current();
+    const scope = this.volume.scope;
+    cx.spawn(async (cx) => {
+      try {
+        while (this.volumeNext != null) {
+          const next = this.volumeNext;
+          this.volumeNext = null;
+          await backend.setVolume(track, next, scope);
+        }
+      } finally {
+        this.volumeSending = false;
+        this.volumeSettled = Date.now();
+        cx.timer.after(500, (cx) => this.readVolume(cx));
+      }
+    });
+  }
+
+  stepVolume(direction, cx) {
+    if (!this.volume) return;
+    this.setVolume(this.volume.level + direction * VOLUME_STEP, cx);
+    this.peekVolume(cx);
+  }
+
+  toggleMute(cx) {
+    if (!this.volume) return;
+    this.setVolume(this.volume.level > 0 ? 0 : this.unmuted || 0.5, cx);
+    this.peekVolume(cx);
+  }
+
+  // The slider shows while the pointer is on the volume, during a drag, and
+  // for a moment after a key or the wheel changes the level.
+  peekVolume(cx) {
+    this.volumePeek?.cancel();
+    this.peeking = true;
+    this.volumePeek = cx.timer.after(VOLUME_PEEK_MS, (cx) => { this.peeking = false; cx.notify(); });
+    cx.notify();
+  }
+
+  onWheel(event, cx) {
+    const lines = event.delta_lines?.y;
+    this.wheel += lines != null ? lines * WHEEL_NOTCH_PX : event.delta.y;
+    const notches = Math.trunc(this.wheel / WHEEL_NOTCH_PX);
+    if (!notches) return;
+    this.wheel -= notches * WHEEL_NOTCH_PX;
+    this.stepVolume(notches, cx);
+  }
+
+  // The speaker and a slider, left of the transport buttons. The slider takes
+  // what room the centered buttons leave; too little, and only the speaker shows.
+  volumeControl() {
+    const t = theme();
+    const level = this.volume.level;
+    // The row is the sidebar less 12px padding a side; the transport buttons
+    // take 108px in its middle (26 + 28 + 26 and two 14px gaps).
+    const sidebar = trail(layout(), (n) => n.id === "sidebar")?.at(-1)?.size?.px ?? 0;
+    // Room left of the buttons, less a 12px gap; the speaker takes 24px, and
+    // the knob hangs 5px past the slider's end at full volume.
+    const room = (sidebar - 24 - 108) / 2 - 12;
+    const slider = Math.min(72, Math.floor(room - 24 - 5));
+    const who = this.volume.scope === "player" ? this.current()?.app || "player" : "system";
+    const shown = this.volumeHover || this.dragging || this.peeking;
+    return h_flex().id("volume").absolute().left(0).h(26).gap(2).items_center()
+      .on_hover((hovered, cx) => { this.volumeHover = hovered; cx.notify(); })
+      .on_scroll_wheel((e, cx) => this.onWheel(e, cx))
+      .child(div().id("mute").size(22).flex_none().flex().items_center().justify_center().rounded_full()
+        .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip(`${Math.round(level * 100)}% (${who} volume)`)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => this.toggleMute(cx))
+        .child(svg(`${MOD}/icons/${level > 0 ? "volume" : "volume-x"}.svg`).size(13)))
+      .when(shown && slider >= 24, (el) => el.child(Slider.new(this.volumeSlider)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(SliderTrack.new(this.volumeSlider).flex().items_center().h(20).w(slider).cursor_pointer()
+          .child(SliderIndicator.new(this.volumeSlider).relative().w_full().h(3).rounded(2).bg(t.border)
+            .range_style((fill) => fill.rounded(2).bg(t.muted))
+            .child(SliderThumb.new(this.volumeSlider).id("volume-thumb").size(9).rounded(5).bg(t.foreground).ml(-4).mt(-3))))));
   }
 
   measure(id, part, text) {
@@ -352,6 +497,7 @@ export default class MusicRemote extends View {
         .child(this.button("previous", "skip-back", 14, "previous"))
         .child(toggle)
         .child(this.button("next", "skip-forward", 14, "next"))
+        .when(Boolean(this.volume), (el) => el.child(this.volumeControl()))
         .when(this.sessions.length > 1, (el) => el.child(this.sessionsButton())));
   }
 }

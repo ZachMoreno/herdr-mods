@@ -4,6 +4,8 @@
     "cmd-alt-.": "music-remote.next",
     "cmd-alt-,": "music-remote.previous",
     "cmd-alt-s": "music-remote.cycle",
-    "cmd-alt-l": "music-remote.sessions"
+    "cmd-alt-l": "music-remote.sessions",
+    "cmd-alt-up": "music-remote.volume-up",
+    "cmd-alt-down": "music-remote.volume-down"
   }
 }

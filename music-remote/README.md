@@ -23,8 +23,10 @@ The mod uses the `main-music-remote` layout. It is a clone of `main` with a 132p
 | `cmd-alt-,` | `music-remote.previous` | previous track |
 | `cmd-alt-s` | `music-remote.cycle` | show the next session |
 | `cmd-alt-l` | `music-remote.sessions` | open the session list |
+| `cmd-alt-up` | `music-remote.volume-up` | volume up 5% |
+| `cmd-alt-down` | `music-remote.volume-down` | volume down 5% |
 
-`music-remote.play` and `music-remote.pause` also exist, unbound.
+`music-remote.play`, `music-remote.pause` and `music-remote.mute` (mute, or back to the last level) also exist, unbound.
 
 The keys live in the `global` section of `$HERDR_APP_HOME/keys.json`, default `~/.config/herdr-app/keys.json`. `install.sh` adds only keys you have not bound. It skips a key bound to something else and an action that already has a key, and says so. It writes nothing when there is nothing to add, because any edit makes `keys.json` yours and herdr-app then stops adding its new default shortcuts on upgrade.
 
@@ -47,11 +49,14 @@ get()                 -> { elected: bundle | null, sessions: Track[] }
 send(command, bundle)    command: play | pause | toggle | next | previous
 activate(track)          brings the track's app to the front
 settleMs                 how long the OS takes to report a command
+getVolume(track)      -> { level: 0..1, scope: player | system } | null
+setVolume(track, level, scope)
 Track = { title, artist, album, app, bundle, duration, elapsed, rate, timestamp, art, id, controllable, pickable }
 ```
 
 - `bundle` is the backend's stable key for an app. On macOS it is the bundle id. `elected` is the app the OS sends untargeted commands to, or null where the OS has no such app.
 - `timestamp` is when `elapsed` was read, in Unix seconds. `art` is an `image()` path relative to `appHome()`, or empty.
+- Volume is the shown player's own where the OS gives one (`scope: "player"`), else the system output (`"system"`). A muted one reads 0, and setting a level above 0 unmutes it. `getVolume` returns null, or throws, where there is no volume to show, and the control hides.
 - `controllable` is false for an app the OS lists but won't take commands from. `pickable` marks the list rows that switch the block on click.
 
 - The block shows `current()`: the pinned session, else the elected one, else one that is playing, else the first.
@@ -60,6 +65,7 @@ Track = { title, artist, album, app, bundle, duration, elapsed, rate, timestamp,
 - Play/pause sends `play` or `pause`, whichever the button shows, never a blind toggle. The block learns of a pause made in the player only at the next poll, and a toggle sent before then would start playback while the block flipped to paused.
 - The list popup is the same mod opened with `props: { view: "sessions" }`. It polls the backend itself. Only the sidebar copy reads `nextCommand()`, so a key never acts twice.
 - The marquee measures the clip box and the unwrapped text with `on_size_change`, since gpui-kit has no text measuring. Text wider than its box rests 1.5 s at its start, glides to its end at a constant 30 px/s through a native `.transition("left")`, rests again and glides back. A timer only turns it around, once per leg. The first build used `.loop("left")` with ease-in-out: its peak speed was about three times the average and its ends crawled a pixel at a time, which read as stutter.
+- The volume control sits at the left end of the button row: a speaker that mutes or goes back to the last level, and a slider, shown only on hover, during a drag and for 1.5 s after a key or wheel change, as wide as the room the centered buttons leave (at most 72px; under 24px only the speaker shows). The wheel over either one steps 5% a notch. The block reads the volume every 3 s and when the shown session changes. A drag or a fast wheel sends one level at a time, the latest replacing any waiting one, and reads that started before the last send are dropped. `SliderState.set_value()` also fires the slider's `change` event, so only a value the script did not set counts as a drag; otherwise the block would think a drag never ended and stop reading.
 - `cmd-alt-l` opens the list as the same popup the list button opens, placed where the list button sits. That spot is computed from the layout's block sizes and the viewport.
 - macOS uses MediaRemote, in `native/macos/`. Windows uses GSMTC, in `native/windows/`.
 - Linux (MPRIS) comes later, once there are users on it.
@@ -74,6 +80,7 @@ Track = { title, artist, album, app, bundle, duration, elapsed, rate, timestamp,
 - Artwork is one file per session, `<bundle>-<content hash>.jpg|png`. A new picture is a new path, so `image()` never shows a stale cache. After each `get`, files no session uses are removed, except a session's last one while its next picture is still on the way.
 - `send <command-id> [bundle]` sends 0 play, 1 pause, 2 toggle, 4 next, 5 previous. With a bundle it uses `MRMediaRemoteSendCommandToPlayer` on that app's active player path. Without one it uses `MRMediaRemoteSendCommand`, which goes to the elected app.
 - Music and Spotify skip MediaRemote for commands. `backend.js` sends them `osascript -e 'tell application id "<bundle>" to playpause'` (or `play`, `pause`, `next track`, `previous track`) and marks them controllable, because AppleScript reaches them whichever app is elected. If the script fails, such as when the person denied Automation access, the send falls back to MediaRemote.
+- Volume: Music and Spotify have their own `sound volume` (0-100) over AppleScript; every other app gets the system output through `get volume settings` and `set volume output volume`. A device with no volume control (HDMI, some interfaces) reports none, and the control hides. Volume on macOS is not verified yet.
 - Verified on macOS 27.2: reading with Apple Music, Spotify and Chrome, targeted control with Apple Music, and AppleScript control of Music and Spotify while another app is elected. Podcasts: picked from the list, dimmed while not elected, and paused and resumed through MediaRemote while elected.
 
 ## How the Windows backend works
@@ -88,6 +95,7 @@ Track = { title, artist, album, app, bundle, duration, elapsed, rate, timestamp,
 - Output is ASCII JSON: every non-ASCII character is a `\u` escape, so the console code page can't mangle titles.
 - A read takes about 400 ms, mostly PowerShell starting, against the 1500 ms poll. herdr-app starts it without a console window.
 - `settleMs` is 800. GSMTC reports a play or pause from Chrome about 35 ms after the command, and from Spotify 700 to 860 ms after.
+- Volume goes through `native/windows/volume.ps1`: Core Audio from C# loaded with `Add-Type`. The player's volume is its mixer session (the per-app slider in Windows' Volume mixer), matched when the session's process name is in the AUMID's app part (`chrome` in `Chrome`, `spotify` in `SpotifyAB.SpotifyMusic_…`). With no match (Firefox's AUMID is a hash), it is the default output device. Compiling takes about a second, so the helper is cached as `bin/volume-<version>.dll`, which `build.sh` makes; bump `$Version` when the C# changes. The C# is written to C# 5 for Windows PowerShell 5.1, and was compiled with `-langversion:5` in PowerShell 7 on Linux, but volume on Windows is not verified yet.
 - Verified on Windows 11 (26200) with Chrome and Spotify: reading, toggle both ways, next, previous, cycle and the list popup, all through `herdr-app do`.
 
 ## Gotchas

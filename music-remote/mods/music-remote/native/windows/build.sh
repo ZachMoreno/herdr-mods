@@ -13,4 +13,8 @@ if [ "$code" != 4 ]; then
   echo "native/windows/nowplaying.ps1 could not reach GSMTC (exit $code)" >&2
   exit 1
 fi
+# Compiles the volume helper (bin/volume-<version>.dll) once, and checks Core Audio answers.
+if ! powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File volume.ps1 get >/dev/null; then
+  echo "native/windows/volume.ps1 could not read the volume; the block will hide its volume control" >&2
+fi
 echo "checked native/windows: Windows PowerShell 5.1 reaches GSMTC"

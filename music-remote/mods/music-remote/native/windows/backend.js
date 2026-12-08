@@ -15,7 +15,11 @@ const POWERSHELL = "powershell.exe";
 const names = new Map();
 
 function helper(...rest) {
-  return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", `${appHome()}/${HERE}/nowplaying.ps1`, ...rest];
+  return script("nowplaying.ps1", ...rest);
+}
+
+function script(name, ...rest) {
+  return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", `${appHome()}/${HERE}/${name}`, ...rest];
 }
 
 export default {
@@ -39,6 +43,18 @@ export default {
 
   async send(command, bundle) {
     await exec(POWERSHELL, helper("send", command, ...(bundle ? [bundle] : [])));
+  },
+
+  // Core Audio through volume.ps1: the app's own mixer session when one
+  // matches its AUMID, else the default output device.
+  async getVolume(track) {
+    const r = await exec(POWERSHELL, script("volume.ps1", "get", track?.bundle ?? ""));
+    if (r.code !== 0) throw new Error(r.stderr.trim() || `exit ${r.code}`);
+    return JSON.parse(r.stdout);
+  },
+
+  async setVolume(track, level, scope) {
+    await exec(POWERSHELL, script("volume.ps1", "set", level.toFixed(3), scope, track?.bundle ?? ""));
   },
 
   async activate(track) {

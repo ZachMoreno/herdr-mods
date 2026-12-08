@@ -47,6 +47,31 @@ export default {
     await exec("/usr/bin/perl", helper("send", String(COMMAND_ID[command]), ...(bundle ? [bundle] : [])));
   },
 
+  // Music and Spotify have their own sound volume (0-100) over AppleScript;
+  // everything else gets the system output volume. A muted output reads as 0,
+  // and a device with no volume control (HDMI, some interfaces) has none.
+  async getVolume(track) {
+    if (SCRIPTED.has(track?.bundle)) {
+      const r = await exec("/usr/bin/osascript", ["-e", `tell application id "${track.bundle}" to get sound volume`]);
+      const own = Number(r.stdout.trim());
+      if (r.code === 0 && r.stdout.trim() !== "" && Number.isFinite(own)) return { level: own / 100, scope: "player" };
+    }
+    const r = await exec("/usr/bin/osascript", ["-e", "get volume settings"]);
+    const level = r.stdout.match(/output volume:(\d+)/);
+    if (r.code !== 0 || !level) return null;
+    return { level: /output muted:true/.test(r.stdout) ? 0 : Number(level[1]) / 100, scope: "system" };
+  },
+
+  // A level above zero also unmutes the output.
+  async setVolume(track, level, scope) {
+    const n = Math.round(level * 100);
+    if (scope === "player" && SCRIPTED.has(track?.bundle)) {
+      await exec("/usr/bin/osascript", ["-e", `tell application id "${track.bundle}" to set sound volume to ${n}`]);
+    } else {
+      await exec("/usr/bin/osascript", ["-e", `set volume output volume ${n}`, "-e", `set volume ${n > 0 ? "without" : "with"} output muted`]);
+    }
+  },
+
   async activate(track) {
     if (track?.bundle) await exec("/usr/bin/open", ["-b", track.bundle]);
   },

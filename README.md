@@ -4,7 +4,7 @@ Mods for [Herdr](https://herdr.dev), the desktop app. Each folder is one entry f
 
 ## Music Remote
 
-A music remote at the bottom of the Herdr sidebar. It shows what your computer is playing, in Apple Music, Spotify, Podcasts or a browser tab, with artwork, title, artist, progress, and previous, play/pause and next buttons. It is not tied to one player. When several apps have a session, a list picks which one the block controls.
+A music remote at the bottom of the Herdr sidebar. It shows what your computer is playing, in Apple Music, Spotify, Podcasts or a browser tab, with artwork, title, artist, progress, previous, play/pause and next buttons, and a volume slider. It is not tied to one player. When several apps have a session, a list picks which one the block controls.
 
 ![Music Remote](music-remote/preview.png)
 
@@ -53,6 +53,8 @@ herdr-app reloads the mod and the keys by itself.
 | `cmd-alt-,` | previous track |
 | `cmd-alt-s` | show the next session |
 | `cmd-alt-l` | open the session list |
+| `cmd-alt-up` | volume up |
+| `cmd-alt-down` | volume down |
 
 `cmd` is Command on macOS and the Windows key on Windows. The keys work while the Herdr window has focus. For keys that work from any app, bind `herdr-app do music-remote.toggle` (or `next`, `previous`) in a launcher such as Raycast.
 
