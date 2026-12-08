@@ -18,6 +18,7 @@
 // The block shows current(): the session last cycled to or last started playing
 // (shared PIN, so every copy agrees), else the elected one, else one that is playing.
 
+import { run } from "herdr";
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, window, layout, shared, setShared, props, nextCommand, openOverlay, closeOverlay } from "herdr";
@@ -35,6 +36,12 @@ const LIST = "music-remote.list"; // the open list overlay's id, so a second pre
 const MARQUEE_PX_PER_S = 30;
 const MARQUEE_PAUSE_MS = 1500;
 const ROW_PX = 40;
+// The block's height in the layout: full while the controls row shows, slim
+// (artwork and timeline) at rest, and slimmer still with no timeline.
+const FULL_PX = 132;
+const SLIM_PX = 90;
+const BARE_PX = 64;
+const PEEK_MS = 1500; // how long a key shows the controls row
 
 // The layout nodes from the root down to the first one matching `is`.
 function trail(node, is, up = []) {
@@ -83,7 +90,10 @@ export default class MusicRemote extends View {
     // the mod; only the sidebar block answers, so a key never acts twice.
     cx.spawn(async (cx) => {
       for (;;) {
-        this.hotkey(await nextCommand(), cx);
+        const name = await nextCommand();
+        // A key shows the controls row for a moment, so what it did can be seen.
+        if (name !== "sessions") this.peekControls(cx);
+        this.hotkey(name, cx);
         cx.notify();
       }
     });
@@ -145,6 +155,24 @@ export default class MusicRemote extends View {
     const below = side.children.slice(side.children.indexOf(block)).reduce((sum, c) => sum + (c.size?.px ?? 0), 0);
     const right = row.children?.[0] === side ? side.size?.px ?? 0 : width;
     return { x: right - 30, y: height - below + (block.size?.px ?? 0) - 20 };
+  }
+
+  // Sizes this block's layout node, once per change. Only the sidebar copy
+  // does; the list popup is another copy of the mod.
+  fitHeight(px) {
+    if (this.listing) return;
+    const node = trail(layout(), (n) => n.content?.mod === "music-remote")?.at(-1);
+    if (!node?.id || node.size?.px === px) return;
+    if (this.asked?.px === px && Date.now() - this.asked.at < 1000) return;
+    this.asked = { px, at: Date.now() };
+    run("layout.resize", { id: node.id, px });
+  }
+
+  peekControls(cx) {
+    this.controlsPeek?.cancel();
+    this.controlsPeeking = true;
+    this.controlsPeek = cx.timer.after(PEEK_MS, (cx) => { this.controlsPeeking = false; cx.notify(); });
+    cx.notify();
   }
 
   toggleSessions(at) {
@@ -309,6 +337,7 @@ export default class MusicRemote extends View {
 
   message(text) {
     const t = theme();
+    this.fitHeight(BARE_PX);
     return h_flex().size_full().bg(t.chrome).border_t(1).border_color(t.border).px(12).gap(8).items_center()
       .text_size(12).text_color(t.dim)
       .child(svg(`${MOD}/icons/music.svg`).size(14).flex_none())
@@ -329,6 +358,7 @@ export default class MusicRemote extends View {
     const toggle = this.button("toggle", playing ? "pause" : "play", 16, "toggle");
 
     if (narrow()) {
+      this.fitHeight(SLIM_PX);
       return v_flex().size_full().bg(t.chrome).border_t(1).border_color(t.border).py(8).gap(6).items_center()
         .child(this.artwork(36)).child(toggle);
     }
@@ -337,7 +367,15 @@ export default class MusicRemote extends View {
     const pct = track.duration ? `${((at / track.duration) * 100).toFixed(2)}%` : "0%";
     const subtitle = [track.artist, track.album].filter(Boolean).join(" — ") || track.app || "";
 
-    return v_flex().size_full().bg(t.chrome).border_t(1).border_color(t.border).px(12).pt(10).pb(6).gap(8)
+    // Below the timeline, the controls show while the pointer is on the block:
+    // the block grows to hold them, and slims back when the pointer leaves,
+    // clipping the row (which is laid out either way) out of sight and reach.
+    // They stay while a key's peek or the session list is under way.
+    const controls = this.blockHover || this.controlsPeeking || Boolean(shared(LIST));
+    this.fitHeight(controls ? FULL_PX : track.duration ? SLIM_PX : BARE_PX);
+
+    return v_flex().id("block").size_full().overflow_hidden().bg(t.chrome).border_t(1).border_color(t.border).px(12).pt(10).pb(6).gap(8)
+      .on_hover((hovered, cx) => { this.blockHover = hovered; cx.notify(); })
       .child(h_flex().gap(10).items_center()
         .child(this.artwork(44))
         .child(v_flex().flex_1().min_w(0).gap(2)
